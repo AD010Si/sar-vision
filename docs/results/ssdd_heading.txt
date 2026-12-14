@@ -1,0 +1,2 @@
+matched ships: 539; heading error median 2.1 deg, p90 9.2 deg; ships >= 3:1 long: median 1.5 deg (n=230); length error median 3.4%
+wrote docs/figures/ssdd_m2_port.png from 001091.jpg

@@ -8,8 +8,8 @@ Synthetic aperture radar (SAR) satellites see through cloud and at night, which 
 | Milestone | Status |
 |---|---|
 | M1 SSDD data pipeline, rotated boxes, SAR analysis | ✅ done |
-| M2 Ship detector: axis-aligned vs rotated boxes, speckle filtering (Kaggle GPU) | ⏳ next |
-| M3 SpaceNet 6 building segmentation: SAR vs optical vs fused | planned |
+| M2 Ship detector: axis-aligned vs rotated boxes, speckle filtering (Kaggle GPU) | ✅ done |
+| M3 SpaceNet 6 building segmentation: SAR vs optical vs fused | ⏳ next |
 | M4 Full-scene tiled inference on georeferenced rasters | planned |
 | M5 Showcase | planned |
 
@@ -33,7 +33,7 @@ The official SAR Ship Detection Dataset ([Zhang et al., *Remote Sensing* 2021](h
 
 - **Small targets.** The median ship box is 25 px (√(w·h)); 63% are under 32 px and 22% under 16 px.
 - **Long and thin.** The median rotated box is 2.8 times longer than it is wide, and 45% of ships exceed 3:1.
-- **Rotated boxes matter in ports, not at sea.** For most ships the axis-aligned box is only slightly larger (the median rotated box covers 84% of it), but 22% of ships are tilted enough that their rotated box is under two thirds of the axis-aligned one. Where that bites is ships moored side by side: in the inshore test scenes, 18 pairs of ships have overlapping axis-aligned boxes (IoU > 0.1) against 5 pairs with rotated boxes. Offshore, no ships overlap either way. Overlapping boxes are exactly what non-maximum suppression deletes, so axis-aligned detectors should lose moored ships.
+- **Rotated boxes matter in ports, not at sea.** For most ships the axis-aligned box is only slightly larger (the median rotated box covers 84% of it), but 22% of ships are tilted enough that their rotated box is under two thirds of the axis-aligned one. Where that bites is ships moored side by side: in the inshore test scenes, 18 pairs of ships have overlapping axis-aligned boxes (IoU > 0.1) against 5 pairs with rotated boxes. Offshore, no ships overlap either way. Overlapping boxes are what non-maximum suppression deletes, so axis-aligned detectors might lose moored ships. (M2 tested this: on SSDD's test split the overlaps are too small for it to happen.)
 - **Ports are harder.** Inshore scenes hold 3.7 ships per image against 2.0 offshore, and a ship is 3.3 times brighter than its surroundings inshore against 4.1 offshore, because docks and buildings also reflect strongly.
 
 ### Speckle and the Lee filter
@@ -41,6 +41,42 @@ The official SAR Ship Detection Dataset ([Zhang et al., *Remote Sensing* 2021](h
 <p align="center"><img src="docs/figures/ssdd_speckle.png" width="80%"></p>
 
 Speckle is multiplicative: each pixel's brightness is the true backscatter times random noise. [`speckle.py`](src/sarvision/speckle.py) estimates its strength from the most uniform windows (coefficient of variation 0.46 on the chip above) and applies the Lee filter, which averages where the local variance is what speckle alone explains and keeps pixels where it is not. On the sea, the equivalent number of looks (a smoothness measure) goes from 3.3 to 21.6, while the ship-to-sea brightness ratio barely changes (2.7 → 2.6). Whether a CNN detector benefits, or learns to ignore speckle by itself, is tested in M2.
+
+## M2 results: ship detector
+
+YOLO11s fine-tuned four ways on a Kaggle T4 with identical settings (100 epochs, 640 px, same augmentation, seed 0; 19–21 min each), so each comparison changes one thing: **box type** (axis-aligned vs rotated) and **speckle filtering** (original vs Lee-filtered images). Test split, 232 images, 546 ships ([`scripts/evaluate.py`](scripts/evaluate.py), [raw numbers](docs/results/ssdd_eval.csv)):
+
+| Model | AP50 | AP50-95 | Inshore AP50 / 50-95 | Offshore AP50 / 50-95 | Rotated-box AP50 / 50-95 |
+|---|---:|---:|---:|---:|---:|
+| Axis-aligned | 0.986 | **0.753** | 0.959 / 0.707 | 0.993 / 0.775 | n/a |
+| Rotated | 0.980 | 0.705 | 0.969 / 0.676 | 0.984 / 0.720 | **0.992 / 0.666** |
+| Axis-aligned, Lee-filtered | 0.988 | 0.754 | 0.965 / 0.701 | 0.993 / 0.782 | n/a |
+| Rotated, Lee-filtered | 0.985 | 0.698 | 0.966 / 0.643 | 0.995 / 0.725 | 0.992 / 0.654 |
+
+The first four columns score every model with axis-aligned boxes: a rotated prediction is replaced by the box enclosing it and compared with the box enclosing its rotated label. Comparing it with the official boxes instead would be unfair: a tilted rectangle's corners stick out past the ship outline, and that alone dropped the rotated model's AP50-95 to 0.46 in a first version of the evaluation.
+
+<p align="center"><img src="docs/figures/ssdd_m2_port.png" width="100%"></p>
+
+**Which differences are real?** Only 46 test images are inshore, so a paired bootstrap (1,000 resamples of the test images, the same resample for both models) gives 95% intervals for each difference ([`scripts/compare.py`](scripts/compare.py), [output](docs/results/ssdd_bootstrap.txt)):
+
+| Comparison | AP50 | AP50-95 |
+|---|---|---|
+| Rotated − axis-aligned, all | −0.006 [−0.018, +0.006] | **−0.048 [−0.068, −0.028]** |
+| Rotated − axis-aligned, inshore | +0.010 [−0.020, +0.035] | −0.031 [−0.073, +0.011] |
+| Lee − original, axis-aligned, all | +0.002 [−0.003, +0.007] | +0.001 [−0.009, +0.010] |
+| Lee − original, rotated (rotated IoU), inshore | −0.001 [−0.020, +0.014] | **−0.040 [−0.061, −0.020]** |
+
+### What we learned
+
+- **Rotated boxes do not find more ships here; they tell you more about each one.** Detection (AP50) is statistically identical for both box types. The rotated model's boxes are 4.8 points less tight in axis-aligned terms, because a small angle error swings the corners of a long box and inflates the enclosing box. What it adds is **heading and length**: on the 539 test ships it finds, the median heading error is **2.1°** (1.5° for ships longer than 3:1) and the median length error **3.4%** ([`m2_figures.py`](scripts/m2_figures.py)). Heading and length are what a maritime analyst actually needs: course, and ship class from length.
+- **The crowding argument from M1 did not survive contact with the test set.** M1 predicted that axis-aligned NMS would delete moored ships. But no two test ships overlap by more than IoU 0.5, while NMS only removes boxes above IoU 0.7, so it cannot happen on SSDD's test split, and crowded-ship recall is the same for both models (30/31 vs 31/31). It would matter in denser ports than SSDD contains.
+- **Speckle filtering does not help a CNN.** Lee filtering changes nothing measurable for the axis-aligned model, and makes the rotated model's boxes 4 points less tight in ports. The network learns to see through speckle on its own. The likely reason for the loss in ports (not tested directly) is that the 7×7 filter blurs the boundary between a moored hull and the bright quay next to it, which is exactly what a tight rotated box needs. Classical despeckling is useful for human viewing, not as preprocessing for this detector.
+- **False alarms come from land.** In the port above, the rotated model fits every hull tightly but also boxes two bright buildings. For every model, inshore AP50 is 1.5–3.4 points and AP50-95 4–8 points below offshore.
+
+### Limitations
+
+- **SSDD is nearly saturated** (AP50 ≈ 0.98–0.99 for every model), so it separates models only on box tightness. A harder dataset with dense ports (e.g. HRSID) would test the crowding argument properly.
+- **One training run per setting.** The bootstrap covers test-set noise, not run-to-run training variation; differences of 1–2 points could change with another seed.
 
 ## Usage
 
@@ -50,6 +86,9 @@ python scripts/prepare_ssdd.py --ssdd ~/datasets/SSDD/coco_style --out data/ssdd
 python scripts/eda_ssdd.py                                                          # figures above
 python scripts/make_lee_variant.py                                                  # speckle-filtered copy
 python scripts/train.py --task obb --smoke                                          # 1-epoch CPU check
+python scripts/evaluate.py runs/*/weights/best.pt                                   # equal-terms evaluation
+python scripts/compare.py yolo11s_ssdd yolo11s-obb_ssdd                             # paired bootstrap
+python scripts/m2_figures.py                                                        # heading/length accuracy, figure
 pytest -q
 ```
 
