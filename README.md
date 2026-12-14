@@ -3,15 +3,53 @@
 ![tests](https://github.com/AD010Si/sar-vision/actions/workflows/ci.yml/badge.svg)
 ![python](https://img.shields.io/badge/python-3.10%2B-blue)
 
-Synthetic aperture radar (SAR) satellites see through cloud and at night, which is why maritime surveillance relies on them. They are also hard to read: the images are grainy with *speckle*, ships are a few dozen pixels long, and ports are cluttered with bright structures. This project detects ships in SAR images, segments buildings by combining SAR with optical imagery, and runs both on full satellite scenes. Work in progress; see [ROADMAP.md](ROADMAP.md).
+Synthetic aperture radar (SAR) satellites see through cloud and at night, which is why maritime and urban surveillance rely on them. They are also hard to read: images are grainy with *speckle*, ships are a few dozen pixels long, and ports and cities are full of bright clutter. This project detects ships in SAR, maps buildings from SAR and optical imagery, and turns whole georeferenced scenes into map layers, with every comparison controlled and every difference checked for statistical noise.
 
-| Milestone | Status |
-|---|---|
-| M1 SSDD data pipeline, rotated boxes, SAR analysis | ✅ done |
-| M2 Ship detector: axis-aligned vs rotated boxes, speckle filtering (Kaggle GPU) | ✅ done |
-| M3 SpaceNet 6 building segmentation: SAR vs optical vs fused | ✅ done |
-| M4 Full-scene tiled inference on georeferenced rasters | ✅ done |
-| M5 Showcase | ⏳ next |
+<p align="center"><img src="docs/figures/ssdd_m2_port.png" width="100%"></p>
+
+## Results at a glance
+
+| Task | Data | Result |
+|---|---|---|
+| Ship detection | SSDD, 546 test ships (Sentinel-1, RadarSat-2, TerraSAR-X) | YOLO11s **AP50 0.986, AP50-95 0.753**; rotated boxes give ship **heading to 2.1°** and **length to 3.4%** (median error) |
+| Building mapping, radar only | SpaceNet 6 Rotterdam, 31,454 test buildings | building F1 **0.228**, half of optical (0.444) |
+| Building mapping, radar + optical | same | F1 **0.447**, no better than optical alone |
+| Whole-scene map output | 6-tile test scene, 1.2 km² | F1 0.396 → **0.441** vs tile by tile; GeoJSON in lon/lat; 15 s on a laptop CPU |
+
+## Key findings
+
+1. **Rotated boxes don't find more ships; they say more about each one.** Detection is statistically identical (AP50 −0.006 [−0.018, +0.006]); what rotated boxes add is heading and length, the facts an analyst needs. A first evaluation that compared rotated predictions with the official axis-aligned boxes understated them by about 25 points (AP50-95 0.46 vs 0.705): scoring has to match the label type.
+2. **A hypothesis from the data analysis failed.** Axis-aligned non-maximum suppression should delete ships moored side by side, but no two SSDD test ships overlap enough for it to happen. Both models find 30–31 of 31 crowded ships.
+3. **Classical despeckling does not help a CNN.** The Lee filter smooths the sea 6.5× but changes nothing for the axis-aligned detector and makes rotated boxes less tight in ports (−0.040 AP50-95 [−0.061, −0.020]).
+4. **Radar alone gets half of optical's building score, and adding it to optical adds nothing** on clear-sky imagery (+0.003 [−0.009, +0.014]). Size explains most of the gap: above 250 m² radar finds 34% of buildings, below 100 m² almost none.
+5. **Terraced houses are the main failure.** Houses touching a neighbour are found a third as often as detached ones (optical: 20% vs 58%); rows merge into one blob. A wall-predicting output channel fixes this on perfect masks (F1 0.984 vs 0.939) but is only partly learned at 0.88 m/px.
+6. **Tile edges cost real buildings.** Predicting tile by tile cuts buildings in two; overlapping windows over the stitched scene raise recall of edge-crossing buildings from 0.44 to 0.72.
+
+## Pipeline
+
+```mermaid
+flowchart LR
+  A[SSDD chips<br/>ship polygons] --> B[axis-aligned and<br/>rotated YOLO labels]
+  B --> C[YOLO11s x4<br/>box type x Lee filter<br/>Kaggle T4]
+  C --> D[equal-terms AP<br/>inshore / offshore<br/>paired bootstrap]
+  E[SpaceNet 6 on S3<br/>41 GB SAR + optical] -->|streamed| F[512 px arrays<br/>look-direction rotation<br/>buffered geographic split]
+  F --> G[U-Net x4<br/>SAR / optical / fused<br/>+ wall channel]
+  G --> H[watershed<br/>building F1<br/>block bootstrap]
+  G --> I[GeoTIFF mosaic<br/>overlapping windows]
+  I --> J[polygons<br/>GeoJSON WGS84]
+```
+
+**Written for this project** rather than taken from a library: rotated-box conversion and rotated IoU, COCO-style AP for both box types, paired and spatial-block bootstraps, speckle statistics and the Lee filter, the streaming SpaceNet 6 pipeline, the buffered geographic split, the wall target and watershed post-processing, SpaceNet building F1, sliding-window blending, and polygon/GeoJSON export. Models come from Ultralytics YOLO and segmentation-models-pytorch.
+
+## Contents
+
+| Part | What | Where |
+|---|---|---|
+| M1 | SSDD analysis: geometry, crowding, contrast, speckle | [below](#dataset-ssdd) |
+| M2 | Ship detector: axis-aligned vs rotated boxes, speckle filtering | [M2](#m2-results-ship-detector) |
+| M3 | Buildings from SAR, optical, or both | [M3](#m3-buildings-from-sar-optical-or-both) |
+| M4 | From tiles to a map: whole-scene inference, GeoJSON | [M4](#m4-from-tiles-to-a-map) |
+| | Layout, usage, license | [Usage](#usage) |
 
 ## Dataset: SSDD
 
@@ -156,6 +194,19 @@ Test scene: one strip, 2 × 3 adjacent test tiles (1.35 × 0.90 km), 328 labelle
 - **The SAR model gains less** (0.209 → 0.225; edge-crossing recall 0.20 → 0.28), because it finds few buildings to begin with.
 - **The cost is CPU time**, not accuracy elsewhere: 256 px overlap runs 15 windows instead of 6 and takes about 2.3× as long, 15 s for 1.2 km² on a laptop CPU.
 - **Caveat:** one scene and 25 edge-crossing buildings; the direction is consistent across both models and all settings, the exact sizes are not precise.
+
+## Layout
+
+```
+src/sarvision/   ssdd.py (labels)  speckle.py (Lee filter)  metrics.py (AP, rotated IoU)
+                 sn6.py (SpaceNet tiles, split)  seg.py (U-Net, post-processing)
+                 buildings.py (building F1)  scene.py (mosaic, windows, GeoJSON)
+scripts/         prepare_*, eda_*, train*.py, evaluate.py, compare.py, m*_analysis/figures,
+                 infer_scene.py, m4_scene_eval.py
+notebooks/       Kaggle training notebooks (M2 ships, M3 buildings)
+docs/results/    every number in this README, as CSV / text / GeoJSON
+tests/           19 unit tests (labels, metrics, scoring, splitting, georeferencing)
+```
 
 ## Usage
 
