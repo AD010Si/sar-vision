@@ -10,8 +10,8 @@ Synthetic aperture radar (SAR) satellites see through cloud and at night, which 
 | M1 SSDD data pipeline, rotated boxes, SAR analysis | ✅ done |
 | M2 Ship detector: axis-aligned vs rotated boxes, speckle filtering (Kaggle GPU) | ✅ done |
 | M3 SpaceNet 6 building segmentation: SAR vs optical vs fused | ✅ done |
-| M4 Full-scene tiled inference on georeferenced rasters | ⏳ next |
-| M5 Showcase | planned |
+| M4 Full-scene tiled inference on georeferenced rasters | ✅ done |
+| M5 Showcase | ⏳ next |
 
 ## Dataset: SSDD
 
@@ -122,6 +122,41 @@ Four U-Nets trained on a Kaggle T4 for 40 epochs each (40–45 min). Split: 1,75
 - **One run per model, one encoder (ResNet-34), no test-time augmentation or ensembling**, unlike competitive SpaceNet 6 entries.
 - The size and touching-house breakdowns use 24 of 681 test tiles (those whose predictions were saved).
 
+## M4: from tiles to a map
+
+A model that only reads 450 m tiles is not yet a tool. [`infer_scene.py`](scripts/infer_scene.py) takes any number of GeoTIFF tiles and returns buildings as a GeoJSON map layer in longitude/latitude, ready for QGIS, geojson.io or Google Earth:
+
+1. **mosaic** the tiles into one georeferenced scene ([`scene.py`](src/sarvision/scene.py)) and resample it to the model's 0.88 m/px;
+2. convert SAR exactly as in training and **rotate the scene 180°** if its strip looked from the other side (from SpaceNet's metadata);
+3. predict with **overlapping 512 px windows** whose outputs are blended with weights that fade towards window edges, so no prediction relies on a window border;
+4. split into buildings with the watershed, **trace each outline** along pixel edges (simplified by at most half a pixel) and write it to GeoJSON (WGS84), with its area in m² and mean confidence. Optionally also a probability GeoTIFF.
+
+```bash
+python scripts/infer_scene.py --model runs/seg_fusion/best.pt --sar "SN6_scene/SAR-Intensity/*.tif" \
+    --rgb "SN6_scene/PS-RGB/*.tif" --overlap 256 --out buildings.geojson --preview scene.png
+```
+
+Checks: on a single tile the scene pipeline reproduces the Kaggle result exactly (same 8 / 31 / 40 found / predicted / labelled), and the written GeoJSON, re-projected and re-scored against the labels, gives the same F1 as the raster it came from (0.441), so the output is georeferenced correctly end to end.
+
+<p align="center"><img src="docs/figures/scene_fusion.png" width="100%"></p>
+<p align="center"><img src="docs/figures/scene_sar.png" width="100%"></p>
+
+### Does whole-scene inference beat tile by tile?
+
+Test scene: one strip, 2 × 3 adjacent test tiles (1.35 × 0.90 km), 328 labelled buildings, 25 of which cross a tile edge. SpaceNet cuts those buildings at tile edges; here the pieces are merged back (same `Building_ID`), so a building counts once, whole ([`m4_scene_eval.py`](scripts/m4_scene_eval.py), [output](docs/results/scene_eval.txt)):
+
+| SAR + optical model | F1 | Precision | Recall | Recall, edge-crossing buildings | CPU time |
+|---|---:|---:|---:|---:|---:|
+| Per tile (as in M3) | 0.396 | 0.471 | 0.341 | 0.44 | 6.6 s |
+| Stitched, no overlap | 0.422 | 0.523 | 0.354 | 0.64 | 6.7 s |
+| Overlapping windows, 128 px | 0.438 | 0.551 | 0.363 | 0.68 | 12.5 s |
+| Overlapping windows, 256 px | **0.441** | 0.556 | 0.366 | **0.72** | 15.1 s |
+
+- **Tiles cut buildings in two.** Per tile, a building crossing an edge becomes two fragments, neither matching it, which costs recall and adds false positives. Post-processing the stitched scene fixes most of it (edge-crossing recall 0.44 → 0.64); overlapping windows, which give the model context across the edge, fix more (0.72). Scene F1 rises from 0.396 to 0.441.
+- **The SAR model gains less** (0.209 → 0.225; edge-crossing recall 0.20 → 0.28), because it finds few buildings to begin with.
+- **The cost is CPU time**, not accuracy elsewhere: 256 px overlap runs 15 windows instead of 6 and takes about 2.3× as long, 15 s for 1.2 km² on a laptop CPU.
+- **Caveat:** one scene and 25 edge-crossing buildings; the direction is consistent across both models and all settings, the exact sizes are not precise.
+
 ## Usage
 
 ```bash
@@ -136,6 +171,8 @@ python scripts/m2_figures.py                                                    
 python scripts/prepare_sn6.py --source <SN6 folder> --out data/sn6_sample           # or --source s3 (all tiles)
 python scripts/train_seg.py --data data/sn6_sample --modality fusion --smoke          # 1-epoch CPU check
 python scripts/m3_analysis.py                                                       # after Kaggle: bootstrap, size recall, figures
+python scripts/infer_scene.py --model runs/seg_sar/best.pt --sar "<tiles>/*.tif" --out map.geojson   # whole scene -> GeoJSON
+python scripts/m4_scene_eval.py --scene ~/datasets/SN6_scene                        # per tile vs whole scene
 pytest -q
 ```
 

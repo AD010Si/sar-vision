@@ -1,0 +1,11 @@
+sar model: 6 tiles, scene 1536x1024 px, 328 labelled buildings (25 cross a tile edge)
+  per tile (M3)                F1 0.209  P 0.244  R 0.183  predicted  246  recall: edge-crossing 0.20 / other 0.18  CPU 6.2s
+  stitched, no overlap         F1 0.222  P 0.275  R 0.186  predicted  222  recall: edge-crossing 0.28 / other 0.18  CPU 6.3s
+  overlap 128 px (12 windows)  F1 0.224  P 0.274  R 0.189  predicted  226  recall: edge-crossing 0.28 / other 0.18  CPU 12.1s
+  overlap 256 px (15 windows)  F1 0.225  P 0.277  R 0.189  predicted  224  recall: edge-crossing 0.28 / other 0.18  CPU 14.7s
+
+fusion model: 6 tiles, scene 1536x1024 px, 328 labelled buildings (25 cross a tile edge)
+  per tile (M3)                F1 0.396  P 0.471  R 0.341  predicted  238  recall: edge-crossing 0.44 / other 0.33  CPU 6.6s
+  stitched, no overlap         F1 0.422  P 0.523  R 0.354  predicted  222  recall: edge-crossing 0.64 / other 0.33  CPU 6.7s
+  overlap 128 px (12 windows)  F1 0.438  P 0.551  R 0.363  predicted  216  recall: edge-crossing 0.68 / other 0.34  CPU 12.5s
+  overlap 256 px (15 windows)  F1 0.441  P 0.556  R 0.366  predicted  216  recall: edge-crossing 0.72 / other 0.34  CPU 15.1s
