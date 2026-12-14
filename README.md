@@ -9,7 +9,7 @@ Synthetic aperture radar (SAR) satellites see through cloud and at night, which 
 |---|---|
 | M1 SSDD data pipeline, rotated boxes, SAR analysis | ✅ done |
 | M2 Ship detector: axis-aligned vs rotated boxes, speckle filtering (Kaggle GPU) | ✅ done |
-| M3 SpaceNet 6 building segmentation: SAR vs optical vs fused | ⏳ next |
+| M3 SpaceNet 6 building segmentation: SAR vs optical vs fused | ⏳ pipeline ready, training on Kaggle |
 | M4 Full-scene tiled inference on georeferenced rasters | planned |
 | M5 Showcase | planned |
 
@@ -78,6 +78,21 @@ The first four columns score every model with axis-aligned boxes: a rotated pred
 - **SSDD is nearly saturated** (AP50 ≈ 0.98–0.99 for every model), so it separates models only on box tightness. A harder dataset with dense ports (e.g. HRSID) would test the crowding argument properly.
 - **One training run per setting.** The bootstrap covers test-set noise, not run-to-run training variation; differences of 1–2 points could change with another seed.
 
+## M3: buildings from SAR, optical, or both (in progress)
+
+[SpaceNet 6](https://spacenet.ai/sn6-challenge/) covers Rotterdam with aerial quad-polarisation SAR (HH, HV, VH, VV at 0.5 m) and optical imagery of the same ground, with building footprints for every tile. The question: how much of what optical imagery sees can radar alone recover, and does adding radar to optical help?
+
+<p align="center"><img src="docs/figures/sn6_tile.png" width="100%"></p>
+
+Pipeline ([`prepare_sn6.py`](scripts/prepare_sn6.py), [`train_seg.py`](scripts/train_seg.py)):
+
+- **Streaming, not downloading.** The SAR alone is 41 GB; the Kaggle notebook reads each of the 3,401 tiles from the public S3 bucket, shrinks it to 512 px (0.88 m/px, SAR quantised to uint8 over 0–80 dB) and discards the original, leaving 8 GB of arrays.
+- **Look direction.** The aircraft flew strips in both directions, so building shadows and layover point opposite ways. Tiles from one direction are rotated 180° (as in the SpaceNet 6 baseline), and no flip or rotation augmentation is used, since that would undo it.
+- **Geographic split.** Strips overlap, so the same building appears in several tiles. A random split would leak; instead the city is cut by easting into train (west), val (for checkpoints and thresholds) and test (east, scored once).
+- **Touching buildings.** 21% of buildings touch another (terraced houses). The U-Net predicts the shared walls as a second channel, and a watershed splits the building mask along them. Feeding the ground truth itself through the scoring shows why: perfect masks give building F1 **0.984** with the wall channel, **0.939** without.
+- **Scoring.** SpaceNet's metric: a predicted building counts if it overlaps a true one with IoU ≥ 0.5; buildings under 20 m² are ignored (about half of all footprints are garden sheds of that size), as are those mostly outside the radar swath.
+- **Four models, same recipe:** SAR only, optical only, SAR + optical (7-channel input), and SAR initialised from the optical model, the trick the challenge winners used.
+
 ## Usage
 
 ```bash
@@ -89,11 +104,13 @@ python scripts/train.py --task obb --smoke                                      
 python scripts/evaluate.py runs/*/weights/best.pt                                   # equal-terms evaluation
 python scripts/compare.py yolo11s_ssdd yolo11s-obb_ssdd                             # paired bootstrap
 python scripts/m2_figures.py                                                        # heading/length accuracy, figure
+python scripts/prepare_sn6.py --source <SN6 folder> --out data/sn6_sample           # or --source s3 (all tiles)
+python scripts/train_seg.py --data data/sn6_sample --modality fusion --smoke          # 1-epoch CPU check
 pytest -q
 ```
 
-GPU training runs on Kaggle: [`notebooks/kaggle_train_ssdd.ipynb`](notebooks/kaggle_train_ssdd.ipynb).
+GPU training runs on Kaggle: [`kaggle_train_ssdd.ipynb`](notebooks/kaggle_train_ssdd.ipynb) (M2), [`kaggle_train_sn6.ipynb`](notebooks/kaggle_train_sn6.ipynb) (M3).
 
 ## License
 
-AGPL-3.0, because the project builds on Ultralytics YOLO (AGPL-3.0). SSDD is not redistributed here.
+AGPL-3.0, because the project builds on Ultralytics YOLO (AGPL-3.0). SSDD and SpaceNet 6 (CC BY-SA 4.0) are not redistributed here.

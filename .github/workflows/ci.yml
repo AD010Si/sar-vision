@@ -7,5 +7,5 @@ jobs:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
         with: { python-version: "3.11" }
-      - run: pip install numpy opencv-python-headless pytest
+      - run: pip install numpy opencv-python-headless rasterio pytest
       - run: pytest -q
