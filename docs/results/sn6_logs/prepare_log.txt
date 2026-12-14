@@ -1,0 +1,23 @@
+3401 tiles, 1652 from orientation-1 strips
+  200/3401 tiles, 20 s
+  400/3401 tiles, 37 s
+  600/3401 tiles, 54 s
+  800/3401 tiles, 71 s
+  1000/3401 tiles, 88 s
+  1200/3401 tiles, 104 s
+  1400/3401 tiles, 122 s
+  1600/3401 tiles, 139 s
+  1800/3401 tiles, 157 s
+  2000/3401 tiles, 173 s
+  2200/3401 tiles, 191 s
+  2400/3401 tiles, 208 s
+  2600/3401 tiles, 227 s
+  2800/3401 tiles, 243 s
+  3000/3401 tiles, 261 s
+  3200/3401 tiles, 278 s
+  3400/3401 tiles, 296 s
+  3401/3401 tiles, 297 s
+train  1754 tiles, 113529 building instances  centres 590337-594112 m
+val     341 tiles,  11155 building instances  centres 594567-595117 m
+test    681 tiles,  50863 building instances  centres 595569-596477 m
+drop    625 tiles,  35486 building instances  centres 594117-595567 m

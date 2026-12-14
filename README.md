@@ -9,8 +9,8 @@ Synthetic aperture radar (SAR) satellites see through cloud and at night, which 
 |---|---|
 | M1 SSDD data pipeline, rotated boxes, SAR analysis | ✅ done |
 | M2 Ship detector: axis-aligned vs rotated boxes, speckle filtering (Kaggle GPU) | ✅ done |
-| M3 SpaceNet 6 building segmentation: SAR vs optical vs fused | ⏳ pipeline ready, training on Kaggle |
-| M4 Full-scene tiled inference on georeferenced rasters | planned |
+| M3 SpaceNet 6 building segmentation: SAR vs optical vs fused | ✅ done |
+| M4 Full-scene tiled inference on georeferenced rasters | ⏳ next |
 | M5 Showcase | planned |
 
 ## Dataset: SSDD
@@ -78,9 +78,9 @@ The first four columns score every model with axis-aligned boxes: a rotated pred
 - **SSDD is nearly saturated** (AP50 ≈ 0.98–0.99 for every model), so it separates models only on box tightness. A harder dataset with dense ports (e.g. HRSID) would test the crowding argument properly.
 - **One training run per setting.** The bootstrap covers test-set noise, not run-to-run training variation; differences of 1–2 points could change with another seed.
 
-## M3: buildings from SAR, optical, or both (in progress)
+## M3: buildings from SAR, optical, or both
 
-[SpaceNet 6](https://spacenet.ai/sn6-challenge/) covers Rotterdam with aerial quad-polarisation SAR (HH, HV, VH, VV at 0.5 m) and optical imagery of the same ground, with building footprints for every tile. The question: how much of what optical imagery sees can radar alone recover, and does adding radar to optical help?
+[SpaceNet 6](https://spacenet.ai/sn6-challenge/) covers Rotterdam with aerial quad-polarisation SAR (HH, HV, VH, VV at 0.5 m) and optical imagery of the same ground, with building footprints for every tile (3,401 training tiles, 211,000 footprint instances; tiles overlap, so buildings repeat). The question: how much of what optical imagery sees can radar alone recover, and does adding radar to optical help?
 
 <p align="center"><img src="docs/figures/sn6_tile.png" width="100%"></p>
 
@@ -92,6 +92,35 @@ Pipeline ([`prepare_sn6.py`](scripts/prepare_sn6.py), [`train_seg.py`](scripts/t
 - **Touching buildings.** 21% of buildings touch another (terraced houses). The U-Net predicts the shared walls as a second channel, and a watershed splits the building mask along them. Feeding the ground truth itself through the scoring shows why: perfect masks give building F1 **0.984** with the wall channel, **0.939** without.
 - **Scoring.** SpaceNet's metric: a predicted building counts if it overlaps a true one with IoU ≥ 0.5; buildings under 20 m² are ignored (about half of all footprints are garden sheds of that size), as are those mostly outside the radar swath.
 - **Four models, same recipe:** SAR only, optical only, SAR + optical (7-channel input), and SAR initialised from the optical model, the trick the challenge winners used.
+
+### M3 results
+
+Four U-Nets trained on a Kaggle T4 for 40 epochs each (40–45 min). Split: 1,754 train / 341 val / 681 test tiles, 625 dropped as buffers. Building F1 on the test area (31,454 scored buildings) with 95% intervals from a **block bootstrap**: tiles overlap, so the 681 test tiles are resampled as 51 spatial blocks of 450 m, not one by one ([analysis](scripts/m3_analysis.py), [output](docs/results/sn6_analysis.txt), [logs](docs/results/sn6_logs)).
+
+| Model | Building F1 | Precision | Recall | Pixel IoU | Val F1 |
+|---|---:|---:|---:|---:|---:|
+| SAR only | 0.228 [0.206, 0.250] | 0.303 | 0.182 | 0.446 | 0.347 |
+| Optical only | 0.444 [0.416, 0.470] | 0.520 | 0.388 | 0.654 | 0.579 |
+| SAR + optical | **0.447** [0.411, 0.481] | 0.539 | 0.383 | 0.645 | 0.578 |
+| SAR, initialised from the optical model | 0.234 [0.202, 0.267] | 0.313 | 0.187 | 0.414 | 0.330 |
+
+<p align="center"><img src="docs/figures/sn6_example.png" width="100%"></p>
+<p align="center"><img src="docs/figures/sn6_size_recall.png" width="70%"></p>
+
+### What we learned
+
+- **Radar alone gets half of optical** (F1 0.23 vs 0.44, difference +0.217 [+0.197, +0.235]). Pixel IoU is closer (0.45 vs 0.65): SAR finds *where* buildings are, but rarely draws one outline tight enough to match a single building at IoU 0.5.
+- **Adding radar to optical changes nothing** (+0.003 [−0.009, +0.014]), and **optical pre-training does not rescue SAR** (+0.007 [−0.010, +0.025]). On clear-sky imagery, optical already carries everything radar adds. Radar's value is when optical is unavailable (night, cloud), not as a booster.
+- **Size decides everything.** On the 24 test tiles whose predictions were saved (1,463 buildings), no model finds buildings of 20–50 m² (≤ 3%), the radar model finds 3% of 50–100 m² buildings against 23% for optical, and even above 250 m² radar finds 34% against 61%. At 0.88 m per pixel, a 40 m² shed is about 7 × 7 pixels of speckle.
+- **Terraced houses are the main failure.** Houses that touch a neighbour are found far less often than detached ones (optical, ≥ 50 m²: 20% vs 58%; SAR: 9% vs 25%). Models predict fewer buildings than exist (optical: 23,483 vs 31,454) because rows of houses come out as one blob. The wall channel can split perfect masks (ceiling F1 0.984 with it, 0.939 without), but the trained models only partly learn the walls at this resolution.
+- **The test area is harder than val.** Every model loses 0.10–0.13 F1 from val to test. The val band (32.7 buildings per tile) is sparser than the test band (74.7), which is denser and more terraced: a geographic split measures this shift, a random one would have hidden it.
+- **SAR overfits early.** Its best val F1 came at epoch 9 of 40 and then declined, while optical peaked around epoch 21–24.
+
+### Limitations
+
+- **Resolution.** Tiles are downsampled from 0.5 m to 0.88 m to fit Kaggle's disk and time; full resolution would help small buildings most, SAR especially.
+- **One run per model, one encoder (ResNet-34), no test-time augmentation or ensembling**, unlike competitive SpaceNet 6 entries.
+- The size and touching-house breakdowns use 24 of 681 test tiles (those whose predictions were saved).
 
 ## Usage
 
@@ -106,6 +135,7 @@ python scripts/compare.py yolo11s_ssdd yolo11s-obb_ssdd                         
 python scripts/m2_figures.py                                                        # heading/length accuracy, figure
 python scripts/prepare_sn6.py --source <SN6 folder> --out data/sn6_sample           # or --source s3 (all tiles)
 python scripts/train_seg.py --data data/sn6_sample --modality fusion --smoke          # 1-epoch CPU check
+python scripts/m3_analysis.py                                                       # after Kaggle: bootstrap, size recall, figures
 pytest -q
 ```
 
