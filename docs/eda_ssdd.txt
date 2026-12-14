@@ -1,0 +1,10 @@
+ships: 2587; box size sqrt(w*h): median 24.7 px, <16 px 22%, <32 px 63%
+aspect ratio (long/short side of rotated box): median 2.8, >3: 45%
+rotated-box area / axis-aligned-box area: median 0.84 (i.e. 16% of a typical axis-aligned box is not ship-box)
+inshore (test)   ships/image 3.7; ship pairs overlapping (IoU>0.1): axis-aligned 18, rotated 5
+offshore (test)  ships/image 2.0; ship pairs overlapping (IoU>0.1): axis-aligned 0, rotated 0
+train            ships/image 2.2; ship pairs overlapping (IoU>0.1): axis-aligned 43, rotated 4
+Lee filter on 000041.jpg: speckle Cu 0.46; sea ENL 3.3 -> 21.6; ship/sea mean ratio 2.7 -> 2.6
+inshore (test)   ship / surroundings brightness ratio: median 3.3
+offshore (test)  ship / surroundings brightness ratio: median 4.1
+figures written to docs/figures
