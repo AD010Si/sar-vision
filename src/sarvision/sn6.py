@@ -114,3 +114,29 @@ def process_tile(sar, rgb, geojson, bounds, size, rotate):
     if rotate:
         s, r, i = (np.ascontiguousarray(np.rot90(a, 2, axes=(-2, -1))) for a in (s, r, i))
     return s, r, i
+
+
+def geo_split(minx, maxx, val_frac=0.1, test_frac=0.2):
+    """West-to-east split by tile centre with a one-tile buffer between bands.
+
+    test = the easternmost test_frac of tiles; val = the next val_frac of tiles west of a
+    buffer; train = everything west of a second buffer. A buffer is one tile width, so no
+    tile in one split overlaps a tile in another (tiles from different strips overlap the
+    same ground). Band widths come from the tile positions themselves, so each split is
+    non-empty whatever the spatial layout. Returns an array of 'train'/'val'/'test'/'drop'.
+    """
+    minx, maxx = np.asarray(minx, float), np.asarray(maxx, float)
+    cx, w = (minx + maxx) / 2, float((maxx - minx).max())
+    n = len(cx)
+    xs = np.sort(cx)
+    c2 = xs[n - max(1, int(round(test_frac * n)))]          # test: cx >= c2
+    west_of_buf = xs[xs < c2 - w]                            # candidates for val, clear of test
+    k = len(west_of_buf) - max(1, int(round(val_frac * n)))
+    if k <= 0:
+        raise ValueError("area too narrow for a buffered train/val/test split")
+    c1 = west_of_buf[k]                                      # val: c1 <= cx < c2 - w
+    out = np.full(n, "drop", dtype=object)
+    out[cx >= c2] = "test"
+    out[(cx >= c1) & (cx < c2 - w)] = "val"
+    out[cx < c1 - w] = "train"
+    return out

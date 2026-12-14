@@ -4,10 +4,10 @@
     python scripts/prepare_sn6.py --source ~/datasets/SN6_sample/<extracted root> --out data/sn6_sample
 
 Writes sar.npy (N,4,S,S) uint8, rgb.npy (N,3,S,S) uint8, inst.npy (N,S,S) uint16 and meta.csv.
-Split: tiles overlap (strips cross the same ground), so a random split would put the same
-buildings in train and test. Instead the area is cut into west-to-east bands by easting:
-train (west), val (middle, for choosing checkpoints and thresholds) and test (east, reported
-once). A tile must lie entirely inside one band; tiles straddling a cut are dropped.
+Split (scripts/split_sn6.py, sarvision.sn6.geo_split): tiles overlap (strips cross the same
+ground), so a random split would put the same buildings in train and test. Instead the area is
+cut into west-to-east bands by tile centre, train (west) / val (checkpoints and thresholds) /
+test (east, reported once), with a one-tile buffer between bands so no tiles overlap across splits.
 """
 import argparse
 import csv
@@ -24,6 +24,8 @@ import numpy as np
 
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), "..", "src"))
 from sarvision.sn6 import S3, TRAIN, list_s3, parse_name, parse_orientations, process_tile  # noqa: E402
+sys.path.insert(0, os.path.dirname(__file__))
+from split_sn6 import split_meta  # noqa: E402
 
 
 def fetch(url, tries=4):
@@ -114,21 +116,13 @@ def main():
             if k % 200 == 0 or k == n:
                 print(f"  {k}/{n} tiles, {time.time() - t0:.0f} s", flush=True)
 
-    minx = np.array([m["minx"] for m in meta])
-    maxx = np.array([m["maxx"] for m in meta])
-    c1 = np.quantile(minx, 1 - args.test_frac - args.val_frac)   # train | val
-    c2 = np.quantile(minx, 1 - args.test_frac)                   # val | test
     for m in meta:
-        m["split"] = ("train" if m["maxx"] <= c1 else "val" if c1 <= m["minx"] and m["maxx"] <= c2
-                      else "test" if m["minx"] >= c2 else "drop")
+        m["split"] = ""
     with open(os.path.join(args.out, "meta.csv"), "w", newline="") as f:
         w = csv.DictWriter(f, fieldnames=meta[0].keys())
         w.writeheader()
         w.writerows(meta)
-    for s in ("train", "val", "test", "drop"):
-        sel = [m for m in meta if m["split"] == s]
-        print(f"{s:5s} {len(sel):5d} tiles, {sum(m['buildings'] for m in sel):6d} building instances", flush=True)
-    print(f"easting cuts {c1:.0f} m, {c2:.0f} m; tiles span {minx.min():.0f}-{maxx.max():.0f} m")
+    split_meta(os.path.join(args.out, "meta.csv"), args.val_frac, args.test_frac)
     for a in (sar_a, rgb_a, inst_a):
         a.flush()
 

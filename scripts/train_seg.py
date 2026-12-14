@@ -112,6 +112,9 @@ def main():
     arrays = {k: np.load(os.path.join(args.data, k + ".npy"), mmap_mode="r") for k in ("sar", "rgb", "inst")}
     meta = pd.read_csv(os.path.join(args.data, "meta.csv"))
     split = {s: meta.idx[meta.split == s].to_numpy() for s in ("train", "val", "test")}
+    empty = [s for s, v in split.items() if len(v) == 0]
+    if empty and not args.smoke:
+        sys.exit(f"empty split(s) {empty} in meta.csv; run scripts/split_sn6.py --data {args.data}")
     if args.smoke:
         split = {s: meta.idx.to_numpy()[:4] for s in split}
         args.epochs, args.crop, args.batch = 1, 256, 2

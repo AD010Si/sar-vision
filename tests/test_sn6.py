@@ -33,3 +33,17 @@ def test_rasterise_and_rotate():
     assert inst[0, 0] == 1 and inst.sum() == 1   # top-left cell
     _, _, inst = process_tile(sar, rgb, gj, bounds, 10, rotate=True)
     assert inst[9, 9] == 1                        # moved to bottom-right
+
+
+def test_geo_split_buffers_and_nonempty():
+    from sarvision.sn6 import geo_split
+    rng = np.random.default_rng(0)
+    minx = rng.uniform(0, 4000, 3400)          # 4 km wide area, 450 m tiles: bands narrower than a tile
+    maxx = minx + 450
+    s = geo_split(minx, maxx, 0.1, 0.2)
+    n = {k: (s == k).sum() for k in ("train", "val", "test")}
+    assert min(n.values()) > 0
+    assert abs(n["test"] / 3400 - 0.2) < 0.01 and abs(n["val"] / 3400 - 0.1) < 0.01
+    # no tile in one split overlaps (in x) a tile in another split
+    for a, b in (("train", "val"), ("train", "test"), ("val", "test")):
+        assert maxx[s == a].max() <= minx[s == b].min() + 1e-9
